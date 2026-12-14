@@ -322,3 +322,8 @@ img.avatar { object-fit: cover; background: #fff; }
 .copy { margin-left: 8px; background: #fff; border: 2px solid var(--ink); border-radius: 999px; padding: 0 10px; font: 700 12px var(--body); cursor: pointer; color: var(--ink); }
 .copy:hover { background: var(--gold); }
 #coin-info { margin-top: 10px; }
+
+.trending h3, .all-h { margin: 8px 0 4px; }
+.panel[data-panel="market"] > .trending, .panel[data-panel="market"] > .all-h { grid-column: 1 / -1; }
+.trending .chip { background: var(--gold-t); }
+.trending .chip.on { background: var(--gold); }

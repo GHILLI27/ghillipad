@@ -237,6 +237,12 @@ type PendingPlan = {
 };
 let pending: PendingPlan | null = null;
 
+function tokenLabel(token: string): string {
+  if (token.toLowerCase() === WETH.toLowerCase()) return `WETH (${token})`;
+  if (view && token.toLowerCase() === view.baseToken.toLowerCase()) return `${view.symbol} (${token})`;
+  return token;
+}
+
 async function showPreview(plan: PendingPlan) {
   const from = requireAccount();
   let gasText = "could not estimate (the transaction may fail)";
@@ -269,7 +275,7 @@ async function showPreview(plan: PendingPlan) {
     if (a.token.toLowerCase() === WETH.toLowerCase()) {
       rows.push(["Wrap first", "If your WETH is too low, the missing amount of ETH is wrapped into WETH (1 ETH = 1 WETH)"]);
     }
-    rows.push(["Approval first", `${a.amount.toString()} raw units of ${a.token} to ${a.spender} (exact amount, not unlimited)`]);
+    rows.push(["Approval first", `${a.amount.toString()} raw units of ${tokenLabel(a.token)} to ${a.spender} (exact amount, not unlimited)`]);
   }
   setKV("pv-body", rows);
   $("pv-data").textContent = plan.tx.data;
@@ -558,6 +564,73 @@ async function chainLaunches(limit: number): Promise<{ rows: CoinRow[]; searched
   return { rows, searchedBlocks: head - to, note };
 }
 
+const swapEvent = parseAbiItem(
+  "event Swap(address indexed trader, bool indexed baseForQuote, bool exactInput, uint256 amountIn, uint256 amountOut, uint256 fee, uint256 amountLeft, uint128 nextSqrtPrice, address recipient)",
+);
+
+// Counts recent swaps per curve, so the busiest coins can be shown as trending.
+async function recentSwapCounts(curves: Address[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (!curves.length) return counts;
+  const head = (await publicClient.getBlockNumber()) as bigint;
+  let span = 50000n;
+  for (let tries = 0; tries < 5; tries++) {
+    const from = head > span ? head - span : 0n;
+    try {
+      const logs = (await publicClient.getLogs({ address: curves, event: swapEvent, fromBlock: from, toBlock: head })) as Array<{ address: string }>;
+      for (const l of logs) counts.set(l.address.toLowerCase(), (counts.get(l.address.toLowerCase()) ?? 0) + 1);
+      return counts;
+    } catch {
+      span = span / 4n;
+    }
+  }
+  return counts;
+}
+
+function renderTrending(items: CoinRow[], counts: Map<string, number>) {
+  const wrap = $("trending");
+  const box = $("trend-list");
+  box.replaceChildren();
+  const ranked = items
+    .map((it) => ({ it, n: counts.get(it.curve.toLowerCase()) ?? 0 }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 5);
+  wrap.hidden = ranked.length === 0;
+  ranked.forEach(({ it, n }, i) => {
+    box.append(coinChip(it, `#${i + 1} · ${n} trade${n === 1 ? "" : "s"}`));
+  });
+}
+
+function coinChip(it: CoinRow, subtitle: string): HTMLButtonElement {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "chip" + (it.curve.toLowerCase() === selectedCurve ? " on" : "");
+  chip.dataset.curve = it.curve.toLowerCase();
+  let avatar: HTMLElement;
+  if (it.image) {
+    const img = document.createElement("img");
+    img.className = "avatar";
+    img.src = it.image;
+    img.alt = "";
+    avatar = img;
+  } else {
+    avatar = document.createElement("span");
+    avatar.className = "avatar";
+    avatar.textContent = (it.label.trim()[0] || "?").toUpperCase();
+    avatar.style.background = AVATAR_COLORS[(it.label.charCodeAt(0) || 0) % AVATAR_COLORS.length];
+  }
+  const text = document.createElement("span");
+  const b = document.createElement("b");
+  b.textContent = it.label;
+  const small = document.createElement("small");
+  small.textContent = subtitle;
+  text.append(b, small);
+  chip.append(avatar, text);
+  chip.addEventListener("click", () => useCurve(it.curve));
+  return chip;
+}
+
 async function renderLaunches() {
   const box = $("launch-list");
   if (!box.children.length) {
@@ -595,38 +668,18 @@ async function renderLaunches() {
   );
   box.replaceChildren();
   for (const it of items) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "chip" + (it.curve.toLowerCase() === selectedCurve ? " on" : "");
-    chip.dataset.curve = it.curve.toLowerCase();
-    let avatar: HTMLElement;
-    if (it.image) {
-      const img = document.createElement("img");
-      img.className = "avatar";
-      img.src = it.image;
-      img.alt = "";
-      avatar = img;
-    } else {
-      avatar = document.createElement("span");
-      avatar.className = "avatar";
-      avatar.textContent = (it.label.trim()[0] || "?").toUpperCase();
-      avatar.style.background = AVATAR_COLORS[(it.label.charCodeAt(0) || 0) % AVATAR_COLORS.length];
-    }
-    const text = document.createElement("span");
-    const b = document.createElement("b");
-    b.textContent = it.label;
-    const small = document.createElement("small");
-    small.textContent = it.mine ? `${short(it.curve)} · yours` : short(it.curve);
-    text.append(b, small);
-    chip.append(avatar, text);
-    chip.addEventListener("click", () => useCurve(it.curve));
-    box.append(chip);
+    box.append(coinChip(it, it.mine ? `${short(it.curve)} · yours` : short(it.curve)));
   }
   if (!items.length) {
     const p = document.createElement("p");
     p.className = "empty";
     p.textContent = "No coins found yet. Launch one in the Launch tab and it shows up here for everyone.";
     box.append(p);
+  }
+  try {
+    renderTrending(items, await recentSwapCounts(items.map((x) => x.curve as Address)));
+  } catch {
+    $("trending").hidden = true;
   }
   if (note) log(note, "warn");
 }
@@ -898,8 +951,9 @@ async function resolveCoin(text: string): Promise<Address> {
 async function findCoin(text: string) {
   const curve = await resolveCoin(text);
   $<HTMLInputElement>("find-addr").value = "";
-  log(`Found coin, curve ${short(curve)}`, "ok");
   useCurve(curve);
+  await loadMarket();
+  log(view ? `Found ${view.symbol}. Token ${view.baseToken}` : `Found coin, curve ${short(curve)}`, "ok");
 }
 
 // ---------- market ----------
@@ -1204,10 +1258,13 @@ async function planTrade() {
   const outSym = c.sell ? "WETH" : sym;
   const curveAddr = c.curve;
   await showPreview({
-    title: c.sell ? "Sell tokens" : "Buy tokens",
+    title: `${c.sell ? "Sell" : "Buy"} ${sym}`,
     tx: plan.transaction as Tx,
     approvals: (plan.approvalRequirements as readonly Approval[]).filter((a) => a.amount > 0n).map((a) => ({ ...a })),
     rows: [
+      ["Coin", sym],
+      ["Token contract", view.baseToken],
+      ["Curve contract", curveAddr],
       ["You pay", `${formatUnits(plan.quote.amountIn, c.inDec)} ${inSym}`],
       ["Expected you receive", `${formatUnits(plan.quote.amountOut, c.outDec)} ${outSym}`],
       ["Minimum you receive", `${formatUnits(plan.quote.minimumAmountOut, c.outDec)} ${outSym}`],
