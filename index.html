@@ -8,6 +8,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <meta property="og:title" content="GhilliPad: mission control for token launches" />
+  <meta property="og:description" content="Launch a token, trade its bonding curve and graduate it on GIWA Sepolia. Built with the Ammora SDK. Testnet only." />
+  <meta name="twitter:card" content="summary" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='2' y='2' width='36' height='36' rx='11' fill='%23ff7a1a' stroke='%231b1740' stroke-width='3'/%3E%3Cpath d='M9 29C16 28 22 25 26 19S30 12 31 10' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round'/%3E%3Ccircle cx='31' cy='10' r='3.6' fill='%23ffc400' stroke='%231b1740' stroke-width='2'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
@@ -159,15 +163,23 @@
           <p class="lead coins-sub">Every coin launched here, by anyone. Pick one to trade.</p>
           <button id="btn-refresh" class="btn small quiet">Refresh</button>
         </div>
+        <div class="find">
+          <label>Have a contract address? Find that coin
+            <input id="find-addr" placeholder="Paste the token or curve address (0x...)" autocomplete="off" spellcheck="false" />
+          </label>
+          <button id="btn-find" class="btn">Find coin</button>
+        </div>
         <div id="launch-list" class="chips"></div>
 
         <div class="card chart-card">
           <div class="chart-head">
             <b id="coin-title">No coin selected</b>
+            <button id="btn-share" class="btn small quiet" type="button" hidden>Copy share link</button>
             <span id="hold-line">Connect your wallet to see your balance.</span>
           </div>
           <svg id="chart" class="chart" viewBox="0 0 640 300" role="img" aria-label="Bonding curve chart"></svg>
           <p id="chart-note" class="chart-note">Pick a coin above to draw its curve.</p>
+          <div id="coin-info" class="kv"></div>
         </div>
 
         <div class="card trade-box">

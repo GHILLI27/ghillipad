@@ -161,6 +161,12 @@ async function connect() {
   const accounts = (await provider().request({ method: "eth_requestAccounts" })) as string[];
   if (!accounts.length) throw new Error("Wallet returned no account");
   account = getAddress(accounts[0]);
+  try {
+    const chain = Number.parseInt((await provider().request({ method: "eth_chainId" })) as string, 16);
+    if (chain !== CHAIN_ID) await switchChain();
+  } catch {
+    /* the person can press the switch button */
+  }
   await refreshWalletStatus();
   markDone("wallet");
   void updateHoldings();
@@ -554,6 +560,12 @@ async function chainLaunches(limit: number): Promise<{ rows: CoinRow[]; searched
 
 async function renderLaunches() {
   const box = $("launch-list");
+  if (!box.children.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "Loading coins from the network…";
+    box.append(p);
+  }
   const seen = new Set<string>();
   const items: CoinRow[] = [];
   for (const l of loadLaunches()) {
@@ -794,8 +806,9 @@ $<HTMLInputElement>("l-logo").addEventListener("change", async (ev) => {
 
 async function launchInputs() {
   const name = val("l-name");
-  const symbol = val("l-symbol");
+  const symbol = val("l-symbol").toUpperCase();
   if (!name || !symbol) throw new Error("Enter a token name and symbol");
+  if (!/^[A-Za-z0-9]{2,12}$/.test(symbol)) throw new Error("The symbol should be 2 to 12 letters or numbers, with no spaces");
   const metadataURI = logoBitmap ? metadataFor(name, symbol) : val("l-meta");
   if (!metadataURI) throw new Error("Pick a logo, or enter a metadata link (ipfs:// or https://)");
   const configId = parseConfigId(val("l-cfg"));
@@ -855,6 +868,38 @@ async function planLaunch() {
       useCurve(parsed.curve);
     },
   });
+}
+
+// ---------- find a coin by its contract address ----------
+const curveForTokenAbi = [
+  { type: "function", name: "curveForToken", stateMutability: "view", inputs: [{ name: "token", type: "address" }], outputs: [{ type: "address" }] },
+] as const;
+const ZERO = "0x0000000000000000000000000000000000000000";
+
+async function resolveCoin(text: string): Promise<Address> {
+  const input = text.trim();
+  if (!isAddress(input)) throw new Error("That is not a contract address. It should start with 0x and be 42 characters long.");
+  const addr = getAddress(input);
+  try {
+    const curve = (await publicClient.readContract({ address: coreAddresses.launchFactory, abi: curveForTokenAbi, functionName: "curveForToken", args: [addr] })) as string;
+    if (curve && curve.toLowerCase() !== ZERO) return getAddress(curve);
+  } catch {
+    /* not a token address, try it as a curve address */
+  }
+  try {
+    const { client } = curveClient(addr);
+    await client.getState();
+    return addr;
+  } catch {
+    throw new Error("No GhilliPad coin found for that address on GIWA Sepolia. Check the address and try again.");
+  }
+}
+
+async function findCoin(text: string) {
+  const curve = await resolveCoin(text);
+  $<HTMLInputElement>("find-addr").value = "";
+  log(`Found coin, curve ${short(curve)}`, "ok");
+  useCurve(curve);
 }
 
 // ---------- market ----------
@@ -932,10 +977,72 @@ async function updateHoldings() {
   }
 }
 
+function renderCoinInfo(symbol: string, token: Address, curve: Address, configId: string, feeBps: number) {
+  const box = $("coin-info");
+  box.replaceChildren();
+  const add = (k: string, v: string, copy?: string, href?: string) => {
+    const row = document.createElement("div");
+    const a = document.createElement("span");
+    a.textContent = k;
+    const b = document.createElement("span");
+    if (href) {
+      const link = document.createElement("a");
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = v;
+      b.append(link);
+    } else {
+      b.append(v);
+    }
+    if (copy) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "copy";
+      btn.textContent = "Copy";
+      btn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(copy);
+          toast("Copied", "ok");
+        } catch {
+          toast(copy);
+        }
+      });
+      b.append(btn);
+    }
+    row.append(a, b);
+    box.append(row);
+  };
+  add("Coin", symbol);
+  add("Token contract", token, token, explorerAddr(token));
+  add("Curve contract", curve, curve, explorerAddr(curve));
+  add("Config / trading fee", `#${configId} · ${feeBps} bps (${(feeBps / 100).toFixed(2)}%)`);
+}
+
+let marketBusy = false;
+let marketAgain = false;
 async function loadMarket() {
+  if (marketBusy) {
+    marketAgain = true; // a newer request arrived while one is running: run again afterwards
+    return;
+  }
+  marketBusy = true;
+  try {
+    do {
+      marketAgain = false;
+      await loadMarketInner();
+    } while (marketAgain);
+  } finally {
+    marketBusy = false;
+  }
+}
+
+async function loadMarketInner() {
   const text = val("t-curve");
   if (!isAddress(text)) {
     view = null;
+    $("btn-share").hidden = true;
+    $("coin-info").replaceChildren();
     drawMarket();
     renderHistory();
     return;
@@ -964,6 +1071,8 @@ async function loadMarket() {
   };
   ghost = undefined;
   $("coin-title").textContent = `${symbol} on Config #${state.configId}`;
+  $("btn-share").hidden = false;
+  renderCoinInfo(symbol, state.baseToken as Address, curve, String(state.configId), Number(state.currentFeeBps));
   $("chart-note").textContent = "Blue ▲ are your buys, pink ▼ are your sells. The gold dot is the price now. A dashed dot previews your trade.";
   drawMarket();
   renderHistory();
@@ -1205,6 +1314,20 @@ on("btn-switch", async () => {
   await switchChain();
 });
 on("btn-refresh", renderLaunches);
+on("btn-find", () => findCoin(val("find-addr")));
+$("find-addr").addEventListener("keydown", (ev) => {
+  if ((ev as KeyboardEvent).key === "Enter") $("btn-find").click();
+});
+$("btn-share").addEventListener("click", async () => {
+  if (!view) return;
+  const url = `${window.location.origin}${window.location.pathname}?coin=${view.curve}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("Share link copied", "ok");
+  } catch {
+    toast(url);
+  }
+});
 on("btn-read-cfg", readConfig);
 on("btn-plan-cfg", planConfig);
 on("btn-predict", predict);
@@ -1273,6 +1396,18 @@ setSide("buy");
 drawMarket();
 renderHistory();
 void renderLaunches();
+
+// keep the chart fresh while someone is looking at a coin (other people trade too)
+window.setInterval(() => {
+  const panel = document.querySelector<HTMLElement>('.panel[data-panel="market"]');
+  if (document.hidden || !panel || panel.hidden || !view || $("preview").hidden === false) return;
+  void loadMarket().then(() => scheduleQuote()).catch(() => undefined);
+}, 20000);
+
+const sharedCoin = new URLSearchParams(window.location.search).get("coin");
+if (sharedCoin) {
+  void findCoin(sharedCoin).catch((e) => log(errText(e), "bad"));
+}
 
 // reconnect quietly if the wallet already trusts this site
 void (async () => {
