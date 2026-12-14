@@ -308,3 +308,8 @@ details[open] > summary { margin-bottom: 8px; }
 .logo-preview { display: flex; align-items: center; gap: 14px; background: #fff; border: 3px solid var(--ink); border-radius: 14px; padding: 10px 14px; font-weight: 700; font-size: 14px; }
 .logo-preview img { width: 64px; height: 64px; border-radius: 14px; border: 3px solid var(--ink); object-fit: cover; }
 input[type="file"] { padding: 9px 11px; }
+
+img.avatar { object-fit: cover; background: #fff; }
+.coins-sub { margin: 0; flex: 1; padding: 0 14px; font-size: 14px; }
+.coins-head h2 { white-space: nowrap; }
+.chips { flex-wrap: nowrap; }

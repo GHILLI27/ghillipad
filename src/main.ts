@@ -23,6 +23,7 @@ import {
   formatUnits,
   getAddress,
   http,
+  parseAbiItem,
   isAddress,
   parseUnits,
   type Address,
@@ -502,50 +503,120 @@ function useCurve(curve: string) {
   void gradCheck().catch(() => undefined);
 }
 
+type CoinRow = { label: string; curve: string; image?: string; mine?: boolean; token?: Address; unnamed?: boolean };
+const launchEvent = parseAbiItem(
+  "event LaunchCreated(address indexed token, address indexed curve, address indexed creator, uint256 configId, bytes32 configHash, uint16 protocolVersion, string metadataURI)",
+);
+
+function readMeta(uri: string): { name?: string; symbol?: string; image?: string } {
+  try {
+    const prefix = "data:application/json;base64,";
+    if (!uri.startsWith(prefix)) return {};
+    const bin = atob(uri.slice(prefix.length));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const j = JSON.parse(new TextDecoder().decode(bytes)) as { name?: unknown; symbol?: unknown; image?: unknown };
+    const image = typeof j.image === "string" && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(j.image) ? j.image : undefined;
+    return { name: typeof j.name === "string" ? j.name.slice(0, 40) : undefined, symbol: typeof j.symbol === "string" ? j.symbol.slice(0, 16) : undefined, image };
+  } catch {
+    return {};
+  }
+}
+
+// Reads every launch from the factory's on-chain LaunchCreated events, newest first.
+async function chainLaunches(limit: number): Promise<{ rows: CoinRow[]; searchedBlocks: bigint; note: string }> {
+  const head = (await publicClient.getBlockNumber()) as bigint;
+  const rows: CoinRow[] = [];
+  let to = head;
+  let size = 200000n;
+  let requests = 0;
+  let note = "";
+  while (to >= 0n && rows.length < limit && requests < 60) {
+    const from = to - size + 1n > 0n ? to - size + 1n : 0n;
+    requests++;
+    try {
+      const logs = (await publicClient.getLogs({ address: coreAddresses.launchFactory, event: launchEvent, fromBlock: from, toBlock: to })) as Array<{ args: { token: Address; curve: Address; metadataURI: string } }>;
+      for (const l of logs.slice().reverse()) {
+        const meta = readMeta(l.args.metadataURI ?? "");
+        rows.push({ label: meta.symbol || meta.name || short(l.args.token), curve: l.args.curve, image: meta.image, token: l.args.token, unnamed: !(meta.symbol || meta.name) });
+      }
+      if (from === 0n) break;
+      to = from - 1n;
+    } catch {
+      if (size <= 2000n) {
+        note = "The network refused to list older launches.";
+        break;
+      }
+      size = size / 4n;
+    }
+  }
+  return { rows, searchedBlocks: head - to, note };
+}
+
 async function renderLaunches() {
   const box = $("launch-list");
-  box.replaceChildren();
   const seen = new Set<string>();
-  const add = (label: string, curve: string) => {
-    if (seen.has(curve.toLowerCase())) return;
-    seen.add(curve.toLowerCase());
+  const items: CoinRow[] = [];
+  for (const l of loadLaunches()) {
+    seen.add(l.curve.toLowerCase());
+    items.push({ label: l.symbol || l.name, curve: l.curve, mine: true });
+  }
+  let note = "";
+  try {
+    const found = await chainLaunches(40);
+    for (const r of found.rows) {
+      if (seen.has(r.curve.toLowerCase())) {
+        const mine = items.find((x) => x.curve.toLowerCase() === r.curve.toLowerCase());
+        if (mine && r.image) mine.image = r.image;
+        continue;
+      }
+      seen.add(r.curve.toLowerCase());
+      items.push(r);
+    }
+    note = found.note;
+  } catch {
+    note = "Could not read the public list right now. Showing coins launched from this browser.";
+  }
+  await Promise.allSettled(
+    items.filter((x) => x.unnamed && x.token).map(async (x) => {
+      x.label = String(await publicClient.readContract({ address: x.token, abi: erc20Abi, functionName: "symbol" })).slice(0, 16);
+    }),
+  );
+  box.replaceChildren();
+  for (const it of items) {
     const chip = document.createElement("button");
     chip.type = "button";
-    chip.className = "chip" + (curve.toLowerCase() === selectedCurve ? " on" : "");
-    chip.dataset.curve = curve.toLowerCase();
-    const avatar = document.createElement("span");
-    avatar.className = "avatar";
-    avatar.textContent = (label.trim()[0] || "?").toUpperCase();
-    avatar.style.background = AVATAR_COLORS[(label.charCodeAt(0) || 0) % AVATAR_COLORS.length];
+    chip.className = "chip" + (it.curve.toLowerCase() === selectedCurve ? " on" : "");
+    chip.dataset.curve = it.curve.toLowerCase();
+    let avatar: HTMLElement;
+    if (it.image) {
+      const img = document.createElement("img");
+      img.className = "avatar";
+      img.src = it.image;
+      img.alt = "";
+      avatar = img;
+    } else {
+      avatar = document.createElement("span");
+      avatar.className = "avatar";
+      avatar.textContent = (it.label.trim()[0] || "?").toUpperCase();
+      avatar.style.background = AVATAR_COLORS[(it.label.charCodeAt(0) || 0) % AVATAR_COLORS.length];
+    }
     const text = document.createElement("span");
     const b = document.createElement("b");
-    b.textContent = label;
+    b.textContent = it.label;
     const small = document.createElement("small");
-    small.textContent = short(curve);
+    small.textContent = it.mine ? `${short(it.curve)} · yours` : short(it.curve);
     text.append(b, small);
     chip.append(avatar, text);
-    chip.addEventListener("click", () => useCurve(curve));
+    chip.addEventListener("click", () => useCurve(it.curve));
     box.append(chip);
-  };
-  for (const l of loadLaunches()) add(l.symbol || l.name, l.curve);
-  try {
-    const api = new AmmoraDataApiClient(DATA_API);
-    const res = (await api.getLaunches({ chainId: BigInt(CHAIN_ID) })) as unknown;
-    const rows = (Array.isArray(res) ? res : ((res as { launches?: unknown[]; items?: unknown[] }).launches ?? (res as { items?: unknown[] }).items ?? [])) as Array<Record<string, unknown>>;
-    for (const r of rows.slice(0, 10)) {
-      const curve = String(r.curve ?? r.curveAddress ?? "");
-      if (!isAddress(curve)) continue;
-      add(String(r.symbol ?? r.name ?? "Token"), curve);
-    }
-  } catch {
-    /* the data service is optional */
   }
-  if (!box.children.length) {
+  if (!items.length) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "No coins yet. Launch one in the Launch tab and it shows up here.";
+    p.textContent = "No coins found yet. Launch one in the Launch tab and it shows up here for everyone.";
     box.append(p);
   }
+  if (note) log(note, "warn");
 }
 
 // ---------- deployment view ----------

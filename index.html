@@ -74,7 +74,7 @@
     <nav class="folders" role="tablist" aria-label="Mission steps">
       <button class="folder on" role="tab" data-tab="setup" aria-selected="true"><span class="ico" aria-hidden="true">⚙️</span><span>Setup</span></button>
       <button class="folder" role="tab" data-tab="launch" aria-selected="false"><span class="ico" aria-hidden="true">🚀</span><span>Launch</span></button>
-      <button class="folder" role="tab" data-tab="market" aria-selected="false"><span class="ico" aria-hidden="true">📈</span><span>Market</span></button>
+      <button class="folder" role="tab" data-tab="market" aria-selected="false"><span class="ico" aria-hidden="true">📈</span><span>Trade</span></button>
       <button class="folder" role="tab" data-tab="graduate" aria-selected="false"><span class="ico" aria-hidden="true">🎓</span><span>Graduate</span></button>
       <button class="folder" role="tab" data-tab="missions" aria-selected="false"><span class="ico" aria-hidden="true">🎯</span><span>Missions</span></button>
     </nav>
@@ -92,7 +92,7 @@
             <li>Press <b>Connect wallet</b>, then <b>Use GIWA Sepolia</b>. Use a test account, not your main wallet.</li>
             <li>In <b>Setup</b>, read a Config or make your own.</li>
             <li>In <b>Launch</b>, name your token and send the launch.</li>
-            <li>In <b>Market</b>, buy and sell on the chart. Each trade shows a preview first.</li>
+            <li>In <b>Trade</b>, pick any coin, then buy and sell on the chart. Each trade shows a preview first.</li>
             <li>In <b>Graduate</b>, watch the progress. When the curve is full, anyone can graduate it.</li>
           </ol>
         </details>
@@ -155,7 +155,8 @@
       <!-- Market -->
       <section class="panel" data-panel="market" id="s-trade" hidden>
         <div class="coins-head">
-          <h2>Your coins</h2>
+          <h2>Trade coins</h2>
+          <p class="lead coins-sub">Every coin launched here, by anyone. Pick one to trade.</p>
           <button id="btn-refresh" class="btn small quiet">Refresh</button>
         </div>
         <div id="launch-list" class="chips"></div>
@@ -205,7 +206,7 @@
         <h2>Send it to graduation</h2>
         <p class="lead">When the curve fills, anyone can move it to a regular liquidity pool.</p>
         <div class="grid">
-          <label class="wide">Curve address <input id="g-curve" placeholder="Pick a coin in Market, or paste 0x..." autocomplete="off" /></label>
+          <label class="wide">Curve address <input id="g-curve" placeholder="Pick a coin in Trade, or paste 0x..." autocomplete="off" /></label>
         </div>
         <div class="meter" aria-hidden="true"><div id="grad-fill" class="meter-fill"></div></div>
         <p id="grad-hint" class="hint" hidden></p>
